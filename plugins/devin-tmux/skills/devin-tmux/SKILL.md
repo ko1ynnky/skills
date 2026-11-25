@@ -96,7 +96,8 @@ Each prompt costs the agent a `wait`, a `keys` and another `wait`, all reading i
   }
   ```
 - Before widening its lists, check them against what the project lets an agent approve. Run its tests with `python3 -m unittest discover -s <base directory>/scripts -p 'test_*.py'`.
-- Devin asks less when it writes files with its edit tool instead of `cat > file`, and runs checks as one-line commands. Rules in `~/.codeium/windsurf/memories/global_rules.md` can tell it so in every folder.
+- Devin asks less when it writes files with its edit tool instead of `cat > file`, reads files with its read tool or `rg`/`sed -n` instead of a `python3 -` or `node -e` script, and runs checks as one-line commands. Rules in `~/.codeium/windsurf/memories/global_rules.md` can tell it so in every folder; Devin does not always follow them, so repeat what matters in the instruction.
+- A formatter rewrites files, so the hook leaves it to the prompt, and so does any chain that includes one (`format && typecheck`). Give it an exact allow rule instead (for example `Exec(pnpm nx format:write --sort-root-tsconfig-paths=false)`, with the flags the project requires, since a rule matches the start of the command), and in the instruction list the closing steps as separate one-line commands: format alone first, then the type check and the tests.
 
 ## Notes
 
