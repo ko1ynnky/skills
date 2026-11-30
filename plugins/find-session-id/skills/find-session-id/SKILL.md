@@ -16,9 +16,9 @@ and prints the matching session IDs with enough context to recognize them.
 | `cursor` | `~/.cursor/projects/<encoded-cwd>/agent-transcripts/<id>/<id>.jsonl` | `cursor-agent --resume=<id>`, or open it from Cursor's agent history |
 | `codex` | `~/.codex/sessions/YYYY/MM/DD/rollout-<timestamp>-<id>.jsonl` | `codex resume <id>` |
 
-All three are searched by default. **Don't assume "it was Claude Code" — users
+All three are searched by default. Don't assume "it was Claude Code": users
 misremember which agent they used, and that is exactly the case this skill
-exists for.**
+exists for.
 
 ## When to use this
 
@@ -137,7 +137,7 @@ based on `prompt:`/`match:`. Then offer the resume command verbatim:
 > 再開: `cursor-agent --resume=3f1c9a20-7b64-4d15-8e2f-6a0d4c5b7e11`
 
 If multiple plausible matches come back, list the top few with their prompts so
-the user can pick. **Always say which agent the session belongs to** — the user
+the user can pick. Say which agent the session belongs to: the user
 may believe it was Claude Code when it was Cursor or Codex, and the resume
 command differs.
 
