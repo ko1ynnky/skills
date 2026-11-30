@@ -1,6 +1,6 @@
 ---
 name: find-session-id
-description: Search past coding-agent sessions by keyword and return their session IDs, so the user can resume them (`claude --resume <id>`, `codex resume <id>`, Cursor chat). Use this skill whenever the user wants to find an old session that `/resume` can't reach — phrases like "セッションIDを探して", "過去のセッションを検索", "前にやった〇〇のセッションどこ？", "/resume で見つからない", "あのPRを実装したセッション", "find that session about X", "which session did I do Y in", or any time the user references a previous agent conversation by topic and needs to locate it. Searches Claude Code (`~/.claude/projects/`), Cursor (`~/.cursor/projects/*/agent-transcripts/`) and Codex CLI (`~/.codex/sessions/`) transcripts — user prompts, assistant replies, and optionally tool calls — with case-insensitive AND-matching across multiple keywords.
+description: Search past Claude Code, Codex CLI and Cursor sessions by keyword and return their session IDs with the resume command. Use when the user asks for a past agent session by topic, ticket, PR or wording, including one `/resume` can't reach or one that may have happened in a different agent.
 ---
 
 # find-session-id
