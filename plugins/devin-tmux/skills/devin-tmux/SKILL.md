@@ -54,8 +54,8 @@ In the Devin CLI, the model decides who pays.
 
 The lead does the planning and the review, and the free SWE-2 sidekick writes most of the code. So the lead decides what a Fusion session costs.
 
-- Without a shared ChatGPT plan, every lead bills the Devin quota or credits. Use `fusion-claude-opus-5-5-high-sidekick-swe-2-medium`. Claude Opus 5.5 costs less per token than GPT-6 Astra.
-- With a shared ChatGPT plan, use `fusion-gpt-6-astra-high-sidekick-swe-2-medium`. The GPT lead bills the ChatGPT plan, a flat fee, so it adds no cost until the plan's allowance runs out. That allowance is the one Codex uses. If the user needs it for Codex, use the Claude lead, or ask the user to cap the share for Devin in ChatGPT under **Settings > Usage**.
+- Without a shared ChatGPT plan, every lead bills the Devin quota or credits. Use the newest Claude Opus lead that `devin models` lists (an ID shaped like `fusion-claude-opus-<version>-high-sidekick-swe-2-medium`), and compare its per-token price with the GPT leads there.
+- With a shared ChatGPT plan, use the newest GPT Astra lead that `devin models` lists (shaped like `fusion-gpt-<version>-astra-high-sidekick-swe-2-medium`). The GPT lead bills the ChatGPT plan, a flat fee, so it adds no cost until the plan's allowance runs out. That allowance is the one Codex uses. If the user needs it for Codex, use the Claude lead, or ask the user to cap the share for Devin in ChatGPT under **Settings > Usage**.
 
 Use an `xhigh` lead for the hardest work. Name the whole pairing ID, including the lead's effort. The default pairing uses a Medium lead. Whether GPT goes to the ChatGPT plan is the account owner's choice, so don't change `/billing` yourself.
 
