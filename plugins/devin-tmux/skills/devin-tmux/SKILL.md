@@ -19,6 +19,17 @@ An agent's terminal tool cannot type into a program that is already running. Run
    - Then let the user watch Devin. In the Claude Code desktop app, run `<this skill's base directory>/scripts/devin-tmux.sh view <name>` in a Terminal tab (`run_in_terminal`, with a title such as `Devin <name> (view)`, and with `cwd` set to the absolute path of this session's working folder: without it, the app fills `cwd` in, and the auto mode classifier sends the call back once because its input changed), then show it with `show_pane` (`pane: "terminal"` and that `tab_id`). `view` redraws the screen every 2 seconds; typing in that tab does not reach Devin. Where you cannot open a terminal tab (Codex, for example), give the user this command.
 2. Send: pass the instruction on stdin (`dt send <name> <<'EOF'` … `EOF`). The script keeps a copy at `~/.local/state/devin-tmux/<name>/prompt-<n>.md` before pasting it, so don't choose a temp file name yourself (parallel agents would choose the same one and overwrite each other). If the instruction already lives in a file you keep, `dt send <name> <file>` works too. It goes in as a bracketed paste, so multi-line text is not submitted halfway. Slash commands such as `/accept-edits` and `/model <id>` go through `dt send` too. They start no turn, so `dt wait` after one only returns `STILL_RUNNING`; check the status line with `dt read <name> 3` instead. `send` refuses while a prompt or menu is open, refuses a slash command that switches to one of the modes `start` refuses, and refuses while the status line shows one of them; then send `/accept-edits` on its own first (anything after it would reach Devin as a message and run without asking).
 3. Wait: `dt wait <name> [seconds]` (default 540, to stay inside a 10-minute tool timeout). Line 1 is the state alone. Branch on the exit code (`dt wait x; case $? in 0) …;; 10) …;; esac`), never on the whole output. On a permission prompt, the screen follows from line 2.
+   - In Codex, run this entire block as **one shell command** for every wait (replace `dt` with the absolute script path and `NAME` with the session name). Codex displays nonzero shell exits as failed commands. Handle the two expected waiting states inside the shell so they appear as successful status checks. Read the state from the first output line; a permission prompt still requires a decision before sending any keys. Session exit (11), refusals (2), and unexpected errors retain their exit codes.
+
+     ```sh
+     rc=0
+     dt wait NAME 55 || rc=$?
+     case "$rc" in
+       0|10|12) exit 0 ;;
+       *) exit "$rc" ;;
+     esac
+     ```
+
    - In Claude Code, run `wait`, alone or after `send` or `keys` in the same command, with `run_in_background: true`. A wait can take minutes, and in the foreground it holds up the conversation. The notice when it ends gives the exit code, and line 1 of its output file is the state.
    - `TURN_END` (0): the turn ended. Read the answer with `dt read <name> 80`, and check the files and diffs it produced yourself.
    - `PERMISSION_PROMPT` (10): Devin waits for an answer; the end of the screen follows. If the operation is within what you were asked to do, answer with `dt keys <name> Enter`, which picks the highlighted `Allow` for this once. Otherwise pick `Deny` (see "Answering a prompt") or tell the user.
