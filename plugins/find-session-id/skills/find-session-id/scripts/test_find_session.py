@@ -39,10 +39,10 @@ class TranscriptOutput(unittest.TestCase):
             "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records), encoding="utf-8"
         )
 
-    def claude_session(self, prompt):
+    def claude_session(self, prompt, cwd="/tmp/demo"):
         record = {
             "type": "user",
-            "cwd": "/tmp/demo",
+            "cwd": cwd,
             "timestamp": "2026-11-01T10:00:00Z",
             "message": {"content": prompt},
         }
@@ -88,6 +88,11 @@ class TranscriptOutput(unittest.TestCase):
         self.assertNotRegex(self.search("resend"), CONTROL_CHARS)
         result = json.loads(self.search("resend", "--json"))[0]
         self.assertNotRegex(result["project_dir"], CONTROL_CHARS)
+
+    def test_claude_uses_the_project_directory_instead_of_transcript_cwd(self):
+        self.claude_session("Find the receipt", cwd="/different/workspace")
+        result, = json.loads(self.search("receipt", "--json"))
+        self.assertEqual(result["project_dir"], "-tmp-demo")
 
     def test_snippet_len_limits_the_prompt_in_both_formats(self):
         prompt = "resend " + "x" * 50
