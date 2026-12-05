@@ -28,6 +28,18 @@ APPROVED = [
     "git --no-pager log --oneline -5 && git diff --stat",
     "cd app/models && git log --oneline -3",
     "sed -ne '1,5p' Gemfile",
+    # Commands Devin was seen stopping on in a real task
+    "ls db/migrate/*.sql | sed 's#db/migrate/##' | tail -20",
+    "grep -R \"create_users\" -n db/migrate/*.sql | tail -30",
+    "git add db/migrate/20240101000000_create_users.sql",
+    "git add -- docs/design.md app/models/",
+    "bash -n scripts/check.sh",
+    "shellcheck scripts/check.sh",
+    "command -v shellcheck && shellcheck run.sh || true",
+    "yarn lint > /tmp/lint.log 2>&1",
+    "yarn docs:check",
+    "yarn workspace @app/web test",
+    "npm run lint 2>&1 | tail -5",
 ]
 REFUSED = {
     "sed edits a file": "sed -i '' 's/a/b/' app/models/user.rb",
@@ -111,6 +123,25 @@ REFUSED = {
     "cd through a variable": "cd $HOME/other && git status",
     "cd back to the previous folder": "cd - && git status",
     "cd home": "cd && git status",
+    "glob that reaches dotfiles": "grep -n token .e*",
+    "glob that starts outside the folder": "ls ~/.config/*",
+    "glob that climbs out": "ls ../*/config",
+    "glob that prints whole files": "head config/*",
+    "glob in a command that is not on the list": "sed -n p src/*.rb",
+    "git add everything": "git add -A",
+    "git add the tree": "git add .",
+    "git add updated files": "git add -u",
+    "git add pathspec magic": "git add ':/'",
+    "git add with a glob": "git add src/*",
+    "git add interactively": "git add -p app.rb",
+    "lint that fixes": "yarn lint --fix",
+    "test that updates snapshots": "yarn test -u",
+    "a script that is not a check": "yarn deploy",
+    "bash runs a script": "bash run.sh",
+    "bash -n with another option": "bash -n -c 'rm x'",
+    "redirect into a folder under /tmp": "yarn lint > /tmp/a/b.log",
+    "redirect to another file": "yarn lint > lint.log",
+    "command runs a program": "command rm x",
 }
 
 
@@ -150,6 +181,23 @@ class ApprovesOnlyReadTestLintAndTypecheck(unittest.TestCase):
                              "tool_input": {"command": "git status"}})
         self.assertEqual(out.returncode, 0)
         self.assertEqual(json.loads(out.stdout)["decision"], "approve")
+
+    def test_records_the_full_command_it_leaves_to_the_prompt(self):
+        state = os.path.join(self.tmp.name, "state")
+        project = os.path.join(self.tmp.name, "project")
+        os.makedirs(project, exist_ok=True)
+        command = "git commit -m '" + "x" * 300 + "'"
+        out = subprocess.run([sys.executable, HOOK], capture_output=True, text=True,
+                             input=json.dumps({"tool_name": "exec", "tool_input": {"command": command}}),
+                             env={**os.environ, "XDG_CONFIG_HOME": self.tmp.name, "XDG_STATE_HOME": state,
+                                  "DEVIN_PROJECT_DIR": project})
+        self.assertEqual((out.returncode, out.stdout), (0, ""))
+        os.environ["XDG_STATE_HOME"] = state
+        try:
+            with open(hook.pending_file(project)) as f:
+                self.assertEqual(json.load(f)["command"], command)
+        finally:
+            del os.environ["XDG_STATE_HOME"]
 
     def test_prints_nothing_and_never_blocks_otherwise(self):
         for event in ({"tool_name": "exec", "tool_input": {"command": "git push"}},

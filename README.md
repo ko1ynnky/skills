@@ -117,9 +117,15 @@ Any agent that reads skills:
 npx skills add ko1ynnky/skills -s devin-tmux
 ```
 
-It needs `bash`, `tmux` and the Devin CLI (`devin`) on your `PATH`. The instructions you send are kept under `~/.local/state/devin-tmux/<name>/` until `stop` removes them.
+It needs `bash`, `tmux`, `python3` and the Devin CLI (`devin`) on your `PATH`. The instructions you send are kept under `~/.local/state/devin-tmux/<name>/` until `stop` removes them.
 
-Optionally, register `scripts/approve-safe-commands.py` as a Devin `PermissionRequest` hook. It approves shell commands that only read, test, lint or type-check, so the agent answers fewer prompts, and leaves every other command to the prompt. It needs `python3`. The skill's "Fewer prompts" section shows how to register it.
+Devin's own tokens are free on a free model, but the agent driving it reads its whole conversation again every time it is woken up, so the skill keeps those wake-ups few and short. When a turn ends, `wait` hands the agent Devin's last message, read from Devin's local session database, instead of the screen. When a prompt appears, it hands over the full command and the menu.
+
+Run `scripts/devin-tmux.sh setup` once. It changes your Devin settings, keeping what is already there, and leaves a copy of the old file next to it:
+
+- registers `scripts/approve-safe-commands.py` as a Devin `PermissionRequest` hook. The hook approves shell commands that only read, test, lint or type-check, and leaves every other command to the prompt. For the commands it leaves to the prompt, it records the full command under `~/.local/state/devin-tmux/pending/`.
+- adds a base deny list to `~/.config/devin/config.json` (pushes, `git -C`, history rewrites, staging everything, `gh pr create`/`merge`, `gh api`).
+- adds rules for writing commands the hook can approve to `~/.codeium/windsurf/memories/global_rules.md`.
 
 ## 日本語
 

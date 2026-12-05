@@ -3,8 +3,14 @@
 #
 #   devin-tmux.sh start <name> <work folder> [devin args...]   e.g. start docs ~/src/my-app -r <devin-session-name>
 #   devin-tmux.sh send  <name> [instruction file|-]             stdin when omitted or -. Multi-line text goes in as one bracketed paste
-#   devin-tmux.sh wait  <name> [seconds=540]                    prints only the state on line 1 and exits with a code per state
+#   devin-tmux.sh wait  <name> [seconds=540]                    prints the state on line 1 and exits with a code per state
 #                                                               TURN_END=0 PERMISSION_PROMPT=10 EXITED=11 STILL_RUNNING=12
+#                                                               then Devin's last message (TURN_END) or the full command
+#                                                               and the menu (PERMISSION_PROMPT)
+#   devin-tmux.sh report <name>                                 prints Devin's last message, without the tool calls
+#   devin-tmux.sh restart <name>                                resumes the same Devin session, so it reads its settings again
+#   devin-tmux.sh setup                                         merges the approve hook, a base deny list and the
+#                                                               command-writing rules into the user's Devin settings
 #   devin-tmux.sh read  <name> [lines=40]                       prints the end of the screen
 #   devin-tmux.sh keys  <name> <key...>                         answers a permission prompt and the like (e.g. keys docs Enter)
 #   devin-tmux.sh log   <name>                                  prints the path of the log file
@@ -18,6 +24,10 @@ set -euo pipefail
 
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/devin-tmux"
 LOG_DIR="$HOME/.local/share/devin/cli/logs"
+SESSIONS_DB="$HOME/.local/share/devin/cli/sessions.db"
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# Longer reports are cut, so a stuck loop cannot fill the caller's context; read shows the rest
+REPORT_CHARS=12000
 # Modes that run commands without asking. In tests on Devin CLI 3000.12.57 and 3000.13.4, smart ran git commit,
 # git push and rm unasked, although its docs say these always ask; the others approve every call. Claude Code's
 # permission rules and hooks never see what Devin runs, so this script is the last place to stop an agent picking them
@@ -114,8 +124,68 @@ resolve_model() {
   esac
 }
 
-cmd=${1:?usage: devin-tmux.sh start|send|wait|read|keys|log|view|stop <name> ... | latest-model [effort]}
+# The Devin session that ran in the folder devin-<name> started in, most recent first. Two devin-tmux sessions
+# in one folder would share it, so start one per folder
+devin_session_id() {
+  local dir
+  dir=$(cat "$STATE_DIR/$1.dir" 2>/dev/null) || die "devin-$1 was not started by this version of start; pass the Devin session name to start -r instead"
+  python3 -I - "$SESSIONS_DB" "$dir" <<'PY'
+import os, sqlite3, sys
+db = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
+dirs = {sys.argv[2], os.path.realpath(sys.argv[2])}
+row = db.execute(f"select id from sessions where working_directory in ({','.join('?' * len(dirs))}) "
+                 "order by last_activity_at desc limit 1", tuple(dirs)).fetchone()
+if not row:
+    sys.exit("no Devin session in " + sys.argv[2])
+print(row[0])
+PY
+}
+
+# Devin keeps the conversation in its own database, so the answer can be read without the tool calls and the
+# boxes around it that the screen shows
+last_message() {
+  local id
+  id=$(devin_session_id "$1") || return 1
+  python3 -I - "$SESSIONS_DB" "$id" "$REPORT_CHARS" <<'PY'
+import json, sqlite3, sys
+db = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
+for (raw,) in db.execute("select chat_message from message_nodes where session_id = ? order by node_id desc",
+                         (sys.argv[2],)):
+    try:
+        m = json.loads(raw)
+    except ValueError:
+        continue
+    if m.get("role") == "user" and (m.get("metadata") or {}).get("is_user_input"):
+        break  # the turn has no answer yet
+    if m.get("role") == "assistant" and isinstance(m.get("content"), str) and m["content"].strip():
+        text, limit = m["content"].strip(), int(sys.argv[3])
+        print(text if len(text) <= limit else text[:limit] + f"\n[... {len(text) - limit} more characters; read shows the rest]")
+        break
+PY
+}
+
+# The approve hook records each command it leaves to the prompt, in full; the screen cuts long ones short
+pending_command() {
+  local dir
+  dir=$(cat "$STATE_DIR/$1.dir" 2>/dev/null) || return 0
+  python3 -I - "$dir" "${XDG_STATE_HOME:-$HOME/.local/state}" <<'PY'
+import hashlib, json, os, sys, time
+key = hashlib.sha1(os.path.realpath(sys.argv[1]).encode()).hexdigest()[:16]
+path = os.path.join(sys.argv[2], "devin-tmux", "pending", key + ".json")
+try:
+    if time.time() - os.path.getmtime(path) < 120:
+        print("command: " + json.load(open(path))["command"])
+except (OSError, ValueError, KeyError):
+    pass
+PY
+}
+
+# Turn ends and prompts both happen with nothing on the screen saying work is still going on
+working_on_screen() { tmux capture-pane -p -t "$s" | grep -q 'esc twice to interrupt\|Thinking'; }
+
+cmd=${1:?usage: devin-tmux.sh start|send|wait|report|restart|read|keys|log|view|stop <name> ... | latest-model [effort] | setup}
 if [ "$cmd" = latest-model ]; then latest_free_swe "${2:-high}"; exit; fi
+if [ "$cmd" = setup ]; then exec python3 -I "$HERE/setup-devin-config.py" "$HERE/approve-safe-commands.py"; fi
 name=${2:?name required}
 shift 2
 # The name goes into tmux targets and into the folder that stop deletes, so ., :, / and .. must not get through
@@ -172,6 +242,7 @@ case "$cmd" in
     case " $* " in *" --process-model"[\ =]*) ;; *) set -- "$@" --process-model in-process ;; esac
     # Given devin and its arguments separately, tmux runs them without a shell, so no argument is parsed again
     tmux new-session -d -s "$s" -x 220 -y 50 -c "$dir" devin "$@"
+    (cd "$dir" && pwd -P) > "$STATE_DIR/$name.dir"
     sleep 8
     tmux capture-pane -p -t "$s" | grep -v '^\s*$' | tail -15
     echo "--- If a trust prompt or a theme picker is open, close it with keys before you send"
@@ -217,10 +288,16 @@ case "$cmd" in
     end=$((SECONDS + limit))
     while [ $SECONDS -lt $end ]; do
       tmux has-session -t "$s" 2>/dev/null || { echo "EXITED"; exit 11; }
-      [ "$(count "$L" "turn_stats: close")" -gt "$t0" ] && { echo "TURN_END"; exit 0; }
+      if [ "$(count "$L" "turn_stats: close")" -gt "$t0" ]; then
+        echo "TURN_END"; sleep 1; last_message "$name" || true; exit 0
+      fi
       # A menu just answered with keys can stay drawn for a moment, so count only one still there 2 seconds later
       if prompt_on_screen && sleep 2 && prompt_on_screen; then
-        echo "PERMISSION_PROMPT"; tmux capture-pane -p -t "$s" | grep -v '^\s*$' | tail -20; exit 10
+        echo "PERMISSION_PROMPT"
+        pending_command "$name"
+        # The menu rows and the line above them, which names the tool when the hook has no record
+        tmux capture-pane -p -t "$s" | grep -v '^\s*$' | tail -7
+        exit 10
       fi
       sleep 5
     done
@@ -254,6 +331,24 @@ case "$cmd" in
     press "$@"
     ;;
   log)  log_file "$name" ;;
+  report) last_message "$name" ;;
+  restart)
+    # Devin reads its settings (hooks, allow and deny rules) only when it starts. Resuming keeps the conversation
+    tmux has-session -t "$s" 2>/dev/null || die "devin-$name is not running"
+    menu_open && die "a prompt is open in devin-$name; answer it, or cancel it with keys Escape (that ends the turn)"
+    working_on_screen && die "devin-$name is in the middle of a turn; wait for TURN_END, since a restart would cut it off"
+    id=$(devin_session_id "$name") || exit 2
+    dir=$(cat "$STATE_DIR/$name.dir")
+    tmux kill-session -t "$s"
+    "$0" start "$name" "$dir" -r "$id" >/dev/null
+    # A resume runs in the mode saved with the session, which is not the one given at start
+    if ! tmux capture-pane -p -t "$s" | grep -v '^\s*$' | tail -1 | grep -q 'accept edits'; then
+      printf '/accept-edits' | "$0" send "$name" - >/dev/null
+      sleep 2
+    fi
+    tmux capture-pane -p -t "$s" | grep -v '^\s*$' | tail -1
+    echo "restarted devin-$name on Devin session $id"
+    ;;
   view)
     # Attaching with tmux attach -r would make send-keys fail, so copy the screen without becoming a client
     while tmux has-session -t "$s" 2>/dev/null; do

@@ -16,6 +16,7 @@ Why the shell syntax accepted is so small: the hook has to read the command the 
 separators (find . ';' …), backslashes, globs, brace expansion, variables and the like are where a parser
 and the shell disagree, so a command that uses them goes to the prompt instead.
 """
+import hashlib
 import json
 import os
 import re
@@ -27,6 +28,9 @@ REFUSE_RAW = re.compile(r"\$\(|`|<\(|>\(|<<|\n|\$'")
 ALLOWED_VAR = re.compile(r"\$(?:\?|\{?HOME\b\}?|\{?PWD\b\}?)")
 # 2>&1, >/dev/null, 2>/dev/null and &>/dev/null write nowhere
 SAFE_REDIRECT = re.compile(r"(?:[012]?>&[12]|&>\s*/dev/null|[012]?>>?\s*/dev/null)(?=$|[\s;|&])")
+# A log of a check's output, such as yarn lint > /tmp/lint.log 2>&1: one plain file name right in /tmp, so the
+# write cannot reach into another folder. Agents write these to read the end of a long run later
+TMP_LOG_REDIRECT = re.compile(r"(?:[12]?>>?|&>)\s*(?:/private)?/tmp/[A-Za-z0-9][A-Za-z0-9._-]*(?=$|[\s;|&])")
 # Reading is not harmless when it sends a secret to the model. Devin's own rules always ask for .env and key
 # files, so leave anything that names one to the prompt, at the cost of some false alarms such as grep token.
 # A list of names can never be complete; the parser above refuses the tricks that spell one indirectly
@@ -38,6 +42,10 @@ SENSITIVE = re.compile(
 )
 SAFE_ENV = {"RAILS_ENV", "NODE_ENV", "CI", "TZ", "LANG", "LC_ALL", "NO_COLOR", "FORCE_COLOR", "DISABLE_SPRING",
             "COLUMNS", "TERM"}
+# Commands whose operands may be globs. Their options only change what they print, so a file name that
+# starts with - cannot make them write or run anything. cat, head and tail are left out: a glob would print
+# every file it reaches, secrets included
+GLOB_OK = {"ls", "wc", "grep", "egrep", "fgrep"}
 READERS = {
     "ls", "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "pwd", "echo", "printf", "seq", "cut", "tr",
     "diff", "cmp", "comm", "stat", "basename", "dirname", "realpath", "readlink", "which", "true",
@@ -65,13 +73,16 @@ GH_READS = {
 
 
 def split_command(raw):
-    """Split at unquoted ;, &&, || and |, dropping the safe redirections. None when the shell could read the
-    command differently from shlex, or when it runs, writes or expands something the hook cannot judge."""
+    """Split at unquoted ;, &&, || and |, dropping the safe redirections. Each part comes with whether it has an
+    unquoted * or ?. None when the shell could read the command differently from shlex, or when it runs, writes
+    or expands something the hook cannot judge."""
     segs, cur, i, quote = [], [], 0, None
+    globbed = [False]
 
     def cut():
-        segs.append("".join(cur))
+        segs.append(("".join(cur), globbed[0]))
         cur.clear()
+        globbed[0] = False
 
     while i < len(raw):
         c = raw[i]
@@ -94,10 +105,12 @@ def split_command(raw):
         at_word_start = not cur or cur[-1].isspace()
         # A backslash can spell a separator that shlex and the shell read differently (find . \; …); globs
         # and braces reach files the hook never sees named; ( ) { } group and ! negates; # starts a comment
-        if c == "\\" or c in "*?[]{}()!" or (c == "#" and at_word_start):
+        if c == "\\" or c in "[]{}()!" or (c == "#" and at_word_start):
             return None
+        if c in "*?":
+            globbed[0] = True  # judged per command in approvable
         if c in "<>&" or (c in "012" and at_word_start and raw[i + 1:i + 2] == ">"):
-            m = SAFE_REDIRECT.match(raw, i)
+            m = SAFE_REDIRECT.match(raw, i) or TMP_LOG_REDIRECT.match(raw, i)
             if m:
                 cur.append(" ")
                 i = m.end()
@@ -257,6 +270,13 @@ def git_ok(args):
         return not positional(rest) or bool({"-l", "--list", "--contains", "--points-at"} & set(rest))
     if sub == "reflog":
         return rest[:1] in ([], ["show"])
+    if sub == "add":
+        # Named paths only: -A, -u and . stage files nobody looked at, -p and -i open an editor, and a pathspec
+        # starting with : (:/ is the whole tree) has magic. Writes only the index, which a commit still asks about
+        paths = [a for a in rest if a != "--"]
+        return bool(paths) and all(
+            not a.startswith(("-", ":")) and a.rstrip("/") not in (".", "..", "") and ".." not in a.split("/")
+            for a in paths)
     return False
 
 
@@ -329,6 +349,37 @@ def pnpm_ok(args):
     return False
 
 
+# Options that turn a check into a writer: eslint and prettier --fix/--write, jest -u updates snapshots
+WRITING_OPTIONS = {"-w", "-u", "--ci=false"}
+
+
+def script_ok(name, rest):
+    """A package.json script of the repository whose name says it only checks, as for pnpm nx targets."""
+    return (name in NX_TARGETS or name.endswith(":check")) and not any(
+        a in WRITING_OPTIONS or a.startswith(("--fix", "--write", "--update")) for a in rest)
+
+
+def yarn_ok(args):
+    if args[:1] == ["run"]:
+        args = args[1:]
+    elif args[:1] == ["workspace"] and len(args) >= 3:
+        args = args[2:]
+        if args[:1] == ["run"]:
+            args = args[1:]
+    return bool(args) and script_ok(args[0], args[1:])
+
+
+def npm_ok(args):
+    if args[:1] == ["test"]:
+        return script_ok("test", args[1:])
+    return args[:1] == ["run"] and len(args) >= 2 and script_ok(args[1], args[2:])
+
+
+def shell_syntax_ok(args):
+    """bash -n file only parses the file. Anything else would run it."""
+    return len(args) == 2 and args[0] == "-n" and not args[1].startswith("-")
+
+
 def cd_ok(args):
     """Only into the folder Devin works in. git, rspec and pnpm run code named in the repository's config
     (core.fsmonitor, a pager, .rubocop.yml, package.json), so moving to another repository first is a way to
@@ -358,8 +409,18 @@ CHECKS = {
     "date": lambda a: not any(x.startswith(("-s", "--s", "-f")) for x in a),
     "jq": lambda a: not any(re.search(r"\benv\b|\$ENV|input_filename", x) for x in a),
     "sed": sed_ok, "find": find_ok, "awk": awk_ok, "ps": ps_ok,
-    "git": git_ok, "gh": gh_ok, "bundle": bundle_ok, "pnpm": pnpm_ok,
+    "git": git_ok, "gh": gh_ok, "bundle": bundle_ok, "pnpm": pnpm_ok, "yarn": yarn_ok, "npm": npm_ok,
+    "bash": shell_syntax_ok, "sh": shell_syntax_ok, "zsh": shell_syntax_ok,
+    "shellcheck": lambda a: True,  # it only reads and reports
+    "command": lambda a: len(a) >= 2 and a[0] == "-v" and all(re.fullmatch(r"[A-Za-z0-9._+-]+", x) for x in a[1:]),
 }
+
+
+def glob_word_ok(word):
+    """A glob stays inside the work folder and away from hidden files: relative, no .., and no segment that
+    starts with a dot, since only a pattern that starts with a dot reaches .env and the like."""
+    return not word.startswith(("/", "~", "-")) and ".." not in word.split("/") and all(
+        not part.startswith(".") for part in word.split("/") if any(ch in part for ch in "*?"))
 
 
 def unwrap(seg):
@@ -401,17 +462,41 @@ def approvable(command):
     denied = deny_prefixes()
     if raw_segments is None or denied is None:
         return False
-    for raw in raw_segments:
+    for raw, globbed in raw_segments:
         try:
             seg = shlex.split(raw)
         except ValueError:
             return False
         if not seg or any(SENSITIVE.search(t) for t in seg) or not command_ok(seg):
             return False
+        if globbed and (unwrap(seg)[0] not in GLOB_OK or not all(
+                glob_word_ok(t) for t in unwrap(seg)[1:] if any(ch in t for ch in "*?"))):
+            return False
         # Devin applies a deny rule before asking, but a hook approval must never be what lets one through
         if any(unwrap(seg)[:len(d)] == d for d in denied):
             return False
     return True
+
+
+def pending_file(project_dir):
+    """Where devin-tmux.sh wait finds the full command of the prompt Devin is about to show for this folder.
+    The screen cuts long commands short, and expanding them there costs the agent another read."""
+    state = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+    key = hashlib.sha1(os.path.realpath(project_dir).encode()).hexdigest()[:16]
+    return os.path.join(state, "devin-tmux", "pending", key + ".json")
+
+
+def record_pending(command):
+    # Best effort: a hook that fails only costs a prompt, and the record only saves the agent a read
+    try:
+        path = pending_file(os.environ.get("DEVIN_PROJECT_DIR") or os.getcwd())
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump({"command": command}, f, ensure_ascii=False)
+        os.replace(path + ".tmp", path)
+    except OSError:
+        pass
 
 
 def main():
@@ -421,6 +506,8 @@ def main():
     command = (event.get("tool_input") or {}).get("command") or ""
     if approvable(command):
         print(json.dumps({"decision": "approve", "reason": "read, test, lint or type-check only (devin-tmux hook)"}))
+    else:
+        record_pending(command)
 
 
 if __name__ == "__main__":
