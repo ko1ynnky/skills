@@ -250,7 +250,6 @@ def blocks_to_items(
 
 def iter_claude(path: Path, want_tools: bool) -> Iterator[Item]:
     is_subagent = path.parent.name == "subagents"
-    seen_cwd = False
     for rec in read_jsonl(path):
         rtype = rec.get("type")
         if rtype not in ("user", "assistant"):
@@ -259,9 +258,6 @@ def iter_claude(path: Path, want_tools: bool) -> Iterator[Item]:
         # from their own files instead.
         if rec.get("isSidechain") and not is_subagent:
             continue
-        if not seen_cwd and rec.get("cwd"):
-            seen_cwd = True
-            yield Item("meta", meta={"cwd": rec["cwd"]})
         msg = rec.get("message") or {}
         yield from blocks_to_items(
             msg.get("content"), rtype, want_tools, rec.get("timestamp")
