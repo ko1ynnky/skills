@@ -449,9 +449,6 @@ def search_session(
         elif item.kind == "assistant":
             if not search_assistant:
                 continue
-        elif item.kind == "tool":
-            if not search_tools:
-                continue
 
         lowered = text.lower()
         for i, kw in enumerate(keywords_lower):

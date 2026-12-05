@@ -101,6 +101,16 @@ class TranscriptOutput(unittest.TestCase):
         self.claude_session("注文メールを再送する")
         self.assertIn("prompt:   注文メールを再送する\n", self.search("再送"))
 
+    def test_tool_only_keyword_requires_tools_flag(self):
+        self.claude_session([
+            {"type": "text", "text": "Find the receipt"},
+            {"type": "tool_use", "input": {"path": "invoice.pdf"}},
+        ])
+        self.assertEqual(json.loads(self.search("invoice.pdf", "--json")), [])
+        results = json.loads(self.search("invoice.pdf", "--json", "--tools"))
+        self.assertEqual(len(results), 1)
+        self.assertIn("invoice.pdf", results[0]["snippets"][0])
+
 
 if __name__ == "__main__":
     unittest.main()
