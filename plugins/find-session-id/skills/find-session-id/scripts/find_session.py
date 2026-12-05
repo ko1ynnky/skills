@@ -353,7 +353,6 @@ class Candidate:
 class Match:
     source: str
     session_id: str
-    resume_id: str
     project: str
     path: Path
     updated: float
@@ -496,7 +495,6 @@ def search_session(
     return Match(
         source=cand.source,
         session_id=session_id,
-        resume_id=session_id,
         project=project,
         path=cand.path,
         updated=parse_ts(cand.source, last_ts_raw) or st.st_mtime,
@@ -515,7 +513,7 @@ def in_scope(m: Match, project: str | None) -> bool:
 
 
 def resume_command(m: Match) -> str:
-    return RESUME_TEMPLATES[m.source].format(id=m.resume_id)
+    return RESUME_TEMPLATES[m.source].format(id=m.session_id)
 
 
 def prompt_preview(m: Match, snippet_len: int) -> str:
