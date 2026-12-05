@@ -51,12 +51,12 @@ class TranscriptOutput(unittest.TestCase):
             [record],
         )
 
-    def codex_session(self, cwd, prompt):
+    def codex_session(self, cwd, prompt, **metadata):
         session_id = "22222222-2222-4222-8222-222222222222"
         self.write_jsonl(
             self.root / "codex" / "2026" / "11" / "01" / f"rollout-2026-11-01T10-00-00-{session_id}.jsonl",
             [
-                {"type": "session_meta", "payload": {"id": session_id, "cwd": cwd}},
+                {"type": "session_meta", "payload": {"id": session_id, "cwd": cwd, **metadata}},
                 {
                     "type": "response_item",
                     "timestamp": "2026-11-01T10:00:00Z",
@@ -93,6 +93,15 @@ class TranscriptOutput(unittest.TestCase):
         self.claude_session("Find the receipt", cwd="/different/workspace")
         result, = json.loads(self.search("receipt", "--json"))
         self.assertEqual(result["project_dir"], "-tmp-demo")
+
+    def test_codex_subagent_resume_uses_parent_session_id(self):
+        parent_id = "33333333-3333-4333-8333-333333333333"
+        self.codex_session(
+            "/tmp/demo", "Find the receipt", thread_source="subagent", parent_thread_id=parent_id
+        )
+        result, = json.loads(self.search("receipt", "--json"))
+        self.assertEqual(result["session_id"], parent_id)
+        self.assertEqual(result["resume_command"], f"codex resume {parent_id}")
 
     def test_snippet_len_limits_the_prompt_in_both_formats(self):
         prompt = "resend " + "x" * 50
