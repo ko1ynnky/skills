@@ -1,0 +1,46 @@
+name: Dependabot auto-merge
+
+on: pull_request
+
+permissions: {}
+
+jobs:
+  test:
+    if: github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      update-type: ${{ steps.metadata.outputs.update-type }}
+    steps:
+      - name: Fetch Dependabot metadata
+        id: metadata
+        uses: dependabot/fetch-metadata@v3.1.0
+      - name: Check out the proposed merge
+        if: steps.metadata.outputs.update-type == 'version-update:semver-patch' || steps.metadata.outputs.update-type == 'version-update:semver-minor'
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run tests and shell syntax check
+        if: steps.metadata.outputs.update-type == 'version-update:semver-patch' || steps.metadata.outputs.update-type == 'version-update:semver-minor'
+        run: |
+          python3 -m unittest discover -s plugins/ask-me/hooks
+          python3 -m unittest discover -s plugins/find-session-id/skills/find-session-id/scripts
+          python3 -m unittest discover -s plugins/devin-tmux/skills/devin-tmux/scripts
+          bash -n plugins/devin-tmux/skills/devin-tmux/scripts/devin-tmux.sh
+
+  merge:
+    needs: test
+    if: needs.test.outputs.update-type == 'version-update:semver-patch' || needs.test.outputs.update-type == 'version-update:semver-minor'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Squash and merge the tested update
+        run: gh pr merge --squash --match-head-commit "$PR_HEAD_SHA" "$PR_URL"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
